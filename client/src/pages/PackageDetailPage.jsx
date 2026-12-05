@@ -14,7 +14,7 @@ import { packageService } from '../services/packageService.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { useToast } from '../hooks/useToast.js';
 import { EmptyState, LoadingSpinner } from '../components/UIStates.jsx';
-import { FALLBACK_IMAGE, formatCurrency, formatDate } from '../assets/constants.js';
+import { FALLBACK_IMAGE, formatCurrency, formatDate, getDayCount } from '../assets/constants.js';
 
 export const PackageDetailPage = () => {
   const { id } = useParams();
@@ -29,6 +29,8 @@ export const PackageDetailPage = () => {
   // Quick booking calculator state
   const todayISO = new Date(Date.now() + 86400000 * 7).toISOString().split('T')[0];
   const [startDate, setStartDate] = useState(todayISO);
+  const [endDate, setEndDate] = useState('');
+  const [endDateManuallySet, setEndDateManuallySet] = useState(false);
   const [travellersCount, setTravellersCount] = useState(2);
 
   useEffect(() => {
@@ -37,6 +39,7 @@ export const PackageDetailPage = () => {
       try {
         const res = await packageService.getById(id);
         setPkg(res.data);
+        setEndDate((current) => current || computeEndDate(todayISO, res.data.durationDays));
       } catch (err) {
         showToast(err.message, 'error');
       } finally {
@@ -52,13 +55,25 @@ export const PackageDetailPage = () => {
     return d.toISOString().split('T')[0];
   };
 
+  const handleStartDateChange = (value) => {
+    setStartDate(value);
+    if (!endDateManuallySet && pkg) {
+      setEndDate(computeEndDate(value, pkg.durationDays));
+    } else if (endDate && endDate < value) {
+      setEndDate(value);
+    }
+  };
+
   const handleProceedToBooking = () => {
     if (!isAuthenticated) {
       showToast('Please sign in to book this package.', 'info');
       navigate('/login', { state: { from: `/packages/${id}` } });
       return;
     }
-    const endDate = computeEndDate(startDate, pkg.durationDays);
+    if (!endDate || endDate < startDate) {
+      showToast('End date must be on or after the start date.', 'warning');
+      return;
+    }
     navigate(
       `/checkout/${pkg._id}?startDate=${startDate}&endDate=${endDate}&travellers=${travellersCount}`
     );
@@ -91,6 +106,7 @@ export const PackageDetailPage = () => {
   const providerName =
     pkg.providerId?.profile?.companyName || pkg.providerId?.name || 'Travel Partner';
   const totalEstimate = pkg.price * travellersCount;
+  const selectedDuration = getDayCount(startDate, endDate);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -282,12 +298,31 @@ export const PackageDetailPage = () => {
                   type="date"
                   min={new Date().toISOString().split('T')[0]}
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                End Date
+              </label>
+              <div className="relative">
+                <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="date"
+                  min={startDate}
+                  value={endDate}
+                  onChange={(e) => {
+                    setEndDate(e.target.value);
+                    setEndDateManuallySet(true);
+                  }}
                   className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                Ends on {formatDate(computeEndDate(startDate, pkg.durationDays))}
+                {selectedDuration} day{selectedDuration === 1 ? '' : 's'} selected
               </p>
             </div>
 
@@ -332,7 +367,7 @@ export const PackageDetailPage = () => {
             <button
               type="button"
               onClick={handleProceedToBooking}
-              disabled={pkg.status !== 'active'}
+              disabled={pkg.status !== 'active' || !endDate || endDate < startDate}
               className="w-full py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm shadow-sm transition-colors disabled:opacity-50"
             >
               Continue to Booking & Payment

@@ -13,7 +13,7 @@ import { bookingService } from '../services/bookingService.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { useToast } from '../hooks/useToast.js';
 import { LoadingSpinner } from '../components/UIStates.jsx';
-import { formatCurrency, formatDate } from '../assets/constants.js';
+import { formatCurrency, formatDate, getDayCount } from '../assets/constants.js';
 
 export const BookingCheckoutPage = () => {
   const { packageId } = useParams();
@@ -31,6 +31,10 @@ export const BookingCheckoutPage = () => {
   const [availability, setAvailability] = useState(null);
 
   const [startDate, setStartDate] = useState(defaultStart);
+  const [endDate, setEndDate] = useState(searchParams.get('endDate') || '');
+  const [endDateManuallySet, setEndDateManuallySet] = useState(
+    Boolean(searchParams.get('endDate'))
+  );
   const [travellersCount, setTravellersCount] = useState(
     Number(searchParams.get('travellers')) || 2
   );
@@ -53,10 +57,12 @@ export const BookingCheckoutPage = () => {
       try {
         const res = await packageService.getById(packageId);
         setPkg(res.data);
-        const end = computeEndDate(startDate, res.data.durationDays);
+        const effectiveEnd =
+          endDate || computeEndDate(startDate, res.data.durationDays);
+        if (!endDate) setEndDate(effectiveEnd);
         const availRes = await packageService.getById(packageId, {
           startDate,
-          endDate: end,
+          endDate: effectiveEnd,
         });
         setAvailability(availRes.data.availability);
       } catch (err) {
@@ -66,7 +72,16 @@ export const BookingCheckoutPage = () => {
       }
     };
     loadPackageAndAvailability();
-  }, [packageId, startDate, showToast]);
+  }, [packageId, startDate, endDate, showToast]);
+
+  const handleStartDateChange = (value) => {
+    setStartDate(value);
+    if (!endDateManuallySet && pkg) {
+      setEndDate(computeEndDate(value, pkg.durationDays));
+    } else if (endDate && endDate < value) {
+      setEndDate(value);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -74,10 +89,13 @@ export const BookingCheckoutPage = () => {
       showToast('Please confirm the simulated payment checkbox to proceed.', 'warning');
       return;
     }
+    if (!endDate || endDate < startDate) {
+      showToast('End date must be on or after the start date.', 'warning');
+      return;
+    }
 
     setSubmitting(true);
     try {
-      const endDate = computeEndDate(startDate, pkg.durationDays);
       const res = await bookingService.create({
         packageId: pkg._id,
         startDate,
@@ -113,8 +131,8 @@ export const BookingCheckoutPage = () => {
 
   if (!pkg) return null;
 
-  const endDate = computeEndDate(startDate, pkg.durationDays);
   const totalAmount = pkg.price * travellersCount;
+  const selectedDuration = getDayCount(startDate, endDate);
   const remaining = availability?.remainingSeats ?? pkg.capacity;
   const exceedsCapacity = travellersCount > remaining;
 
@@ -141,26 +159,42 @@ export const BookingCheckoutPage = () => {
               <Calendar className="w-5 h-5 text-teal-700" /> 1. Dates & Group Size
             </h2>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Departure Date
+                  Start Date
                 </label>
                 <input
                   type="date"
                   required
                   min={new Date().toISOString().split('T')[0]}
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  End Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  min={startDate}
+                  value={endDate}
+                  onChange={(e) => {
+                    setEndDate(e.target.value);
+                    setEndDateManuallySet(true);
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
                 />
                 <p className="text-xs text-slate-500 mt-1">
-                  Return: {formatDate(endDate)}
+                  {selectedDuration} day{selectedDuration === 1 ? '' : 's'}
                 </p>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Travellers ({remaining} spots left for these dates)
+                  Travellers ({remaining} spots left)
                 </label>
                 <div className="relative">
                   <Users className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -178,6 +212,13 @@ export const BookingCheckoutPage = () => {
                 </div>
               </div>
             </div>
+
+            {endDate && endDate < startDate && (
+              <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                End date must be on or after the start date.
+              </div>
+            )}
 
             {exceedsCapacity && (
               <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
@@ -297,7 +338,12 @@ export const BookingCheckoutPage = () => {
 
           <button
             type="submit"
-            disabled={submitting || exceedsCapacity}
+            disabled={
+              submitting ||
+              exceedsCapacity ||
+              !endDate ||
+              endDate < startDate
+            }
             className="w-full py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
           >
             {submitting
@@ -335,7 +381,7 @@ export const BookingCheckoutPage = () => {
             <div className="flex justify-between">
               <span>Duration</span>
               <span className="font-medium text-slate-900">
-                {pkg.durationDays} Day(s)
+                {selectedDuration} Day{selectedDuration === 1 ? '' : 's'}
               </span>
             </div>
             <div className="flex justify-between">
